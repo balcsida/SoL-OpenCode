@@ -53,6 +53,8 @@ export interface CallInfo {
 	readonly id: string;
 	readonly agent?: string;
 	readonly messageID?: string;
+	/** The call comes from a Code Mode script. */
+	readonly codemode?: boolean;
 }
 
 export type CallOutcome =
@@ -126,6 +128,9 @@ export class FakeOpenCode {
 			id: call.messageID,
 			content: [{ type: "tool", id: call.id, name: call.name, state: { status: "running", input: call.input, metadata: {} } }],
 		}));
+
+	/** `ctx.session.get`: the session info; a fork has a `parentID`. */
+	sessionInfo: (input: { sessionID: string }) => Promise<{ parentID?: string } | undefined> = async () => undefined;
 
 	readonly directory: string;
 	readonly projectID: string;
@@ -205,6 +210,7 @@ export class FakeOpenCode {
 						},
 					};
 				},
+				get: (input: { sessionID: string }) => fake.sessionInfo(input),
 				context: (input: { sessionID: string }) => fake.sessionContext(input),
 				generate: (input: { sessionID: string; prompt: string }) => fake.sessionGenerate(input),
 				compact: async (input: { sessionID: string; delivery?: string }) => {
@@ -274,6 +280,7 @@ export class FakeOpenCode {
 			agent: call.agent ?? "build",
 			messageID: call.messageID ?? "msg_test",
 			id: call.id,
+			codemode: call.codemode ?? false,
 		};
 		const calls = this.recordedCalls.get(call.sessionID) ?? [];
 		calls.push({ messageID: base.messageID, id: call.id, name, input: structuredClone(input) });
