@@ -5,7 +5,7 @@
  */
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { type FileHandle, mkdir, open } from "node:fs/promises";
+import { type FileHandle, copyFile, link, lstat, mkdir, open, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { publishPrivateFile } from "../private-file.ts";
 import { isRecord, type ReducerConfig, sha256 } from "./config.ts";
@@ -67,4 +67,43 @@ export async function archiveBody(root: string, body: string): Promise<ArchiveOb
 		lines: body.length === 0 ? 0 : body.split("\n").length,
 		path,
 	};
+}
+
+const OBJECT_NAME = /^([a-f0-9]{64})\.txt$/u;
+
+/**
+ * Make a parent session's archived objects available to its fork, which
+ * inherits receipts that point at them. Objects are immutable, so each is
+ * hard-linked (copied where linking fails). Only regular files named like an
+ * archive object are taken; the journal and anything else stay behind.
+ */
+export async function inheritArchive(parentRoot: string, forkRoot: string): Promise<void> {
+	const objects = join(parentRoot, "objects");
+	let prefixes: string[];
+	try {
+		prefixes = await readdir(objects);
+	} catch (error) {
+		if (isRecord(error) && error.code === "ENOENT") return;
+		throw error;
+	}
+	for (const prefix of prefixes) {
+		const directory = join(objects, prefix);
+		if (!(await lstat(directory)).isDirectory()) continue;
+		for (const name of await readdir(directory)) {
+			const hash = OBJECT_NAME.exec(name)?.[1];
+			if (!hash || hash.slice(0, 2) !== prefix) continue;
+			const source = join(directory, name);
+			if (!(await lstat(source)).isFile()) continue;
+			const target = archivePath(forkRoot, hash);
+			await mkdir(join(forkRoot, "objects", prefix), { recursive: true, mode: 0o700 });
+			try {
+				await link(source, target);
+			} catch (error) {
+				if (isRecord(error) && error.code === "EEXIST") continue;
+				await copyFile(source, target, constants.COPYFILE_EXCL).catch((copyError: unknown) => {
+					if (!isRecord(copyError) || copyError.code !== "EEXIST") throw copyError;
+				});
+			}
+		}
+	}
 }

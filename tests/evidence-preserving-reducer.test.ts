@@ -464,6 +464,70 @@ describe("evidence-preserving reducer", () => {
 		await vi.waitFor(async () => expect(await readdir(sessions)).toEqual(["ses_other"]));
 	});
 
+	it("lets a fork recall the evidence it inherited, even after its parent is deleted", async () => {
+		const { fake } = await setup();
+		fake.generateText = receiptModel(failureReceipt(SIGNAL)).generate;
+		const result = await shellCall(fake, "pytest -q", { output: BODY, exit: 1 });
+		const hash = texts(result)[0]?.match(/source_sha256=([a-f0-9]{64})/u)?.[1];
+		const recall = async () =>
+			completed(await fake.callTool("evidence_recall", { source_sha256: hash }, { sessionID: "ses_fork", id: "r" }));
+		expect((await recall()).content).toBe(`Unknown evidence source: ${hash}`);
+
+		fake.sessionInfo = async ({ sessionID }) => (sessionID === "ses_fork" ? { parentID: SESSION } : undefined);
+		await fake.runSessionHook("fork", { sessionID: "ses_fork" });
+		fake.emit({ type: "session.deleted", data: { sessionID: SESSION } });
+		await vi.waitFor(async () => expect(await readdir(sessionRoot(SESSION)).catch(() => [])).toEqual([]));
+		expect(String((await recall()).content)).toContain(BODY.slice(0, 40));
+	});
+
+	it("leaves a fork alone when there is nothing to inherit", async () => {
+		const { fake } = await setup();
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		const fork = { sessionID: "ses_fork" };
+		await fake.runSessionHook("fork", fork);
+		fake.sessionInfo = async () => ({ parentID: "ses_no_archive" });
+		await fake.runSessionHook("fork", fork);
+		fake.sessionInfo = async () => ({ parentID: "../escape" });
+		await fake.runSessionHook("fork", fork);
+		expect(error).toHaveBeenCalledTimes(1);
+		fake.sessionInfo = async () => {
+			throw new Error("gone");
+		};
+		await fake.runSessionHook("fork", fork);
+		expect(error).toHaveBeenCalledTimes(2);
+		await expect(stat(sessionRoot("ses_fork"))).rejects.toMatchObject({ code: "ENOENT" });
+	});
+
+	it("does not carry a symlink in the parent's archive over to a fork", async () => {
+		const { directory, fake } = await setup();
+		fake.generateText = receiptModel(failureReceipt(SIGNAL)).generate;
+		await shellCall(fake, "pytest -q", { output: BODY, exit: 1 });
+		const secret = join(directory, "secret.txt");
+		await writeFile(secret, "secret");
+		const hash = "a".repeat(64);
+		const parent = archivePath(loadReducerConfig(sessionRoot(SESSION)).storeRoot, hash);
+		await mkdir(join(parent, ".."), { recursive: true });
+		await symlink(secret, parent);
+		fake.sessionInfo = async () => ({ parentID: SESSION });
+		await fake.runSessionHook("fork", { sessionID: "ses_fork" });
+		const forked = loadReducerConfig(sessionRoot("ses_fork")).storeRoot;
+		await expect(stat(archivePath(forked, hash))).rejects.toMatchObject({ code: "ENOENT" });
+		expect((await readdir(join(forked, "objects"))).length).toBe(1);
+	});
+
+	it("leaves a Code Mode call's result alone", async () => {
+		const { fake } = await setup();
+		const model = receiptModel(failureReceipt(SIGNAL));
+		fake.generateText = model.generate;
+		fake.seedTool({ name: "shell", description: "shell", input: {}, execute: async () => shellResult({ output: BODY, exit: 1 }) });
+		const direct = completed(await fake.callTool("shell", { command: "pytest -q" }, { sessionID: SESSION, id: "c1" }));
+		expect(texts(direct)[0]).not.toBe(BODY);
+		const calls = model.calls.length;
+		const scripted = completed(await fake.callTool("shell", { command: "pytest -q" }, { sessionID: SESSION, id: "c2", codemode: true }));
+		expect(texts(scripted)[0]).toBe(BODY);
+		expect(model.calls.length).toBe(calls);
+	});
+
 	it("fails open when the reducer call times out", async () => {
 		const { dataHome, fake } = await setup({ timeoutMs: 20 });
 		fake.generateText = () => new Promise(() => {});
@@ -508,6 +572,16 @@ describe("evidence-preserving reducer", () => {
 			await shellCall(fake, "pytest -q", { output: notice(path), exit: 1, truncated: true });
 			expect(model.calls.at(-1)?.prompt).toContain(`<untrusted_log>\n${notice(path)}\n</untrusted_log>`);
 		}
+
+		// OpenCode 2.4.4 keeps both ends, puts the notice at the cut, and names the file in the result.
+		const cut = (path: string) => `${tail}\n\n[lines 301-600 of 900 cut (12 KB); full output saved to ${path}]\n\n${tail}`;
+		await shellCall(fake, "pytest -q", { output: cut(safe), exit: 1, truncated: true });
+		expect(model.calls.at(-1)?.prompt).toContain(`<untrusted_log>\n${fullBody}\n</untrusted_log>`);
+		// The named file wins over a notice the log itself printed, and is held to the same checks.
+		await shellCall(fake, "pytest -q", { output: cut(outside), exit: 1, truncated: true, fullOutputPath: safe });
+		expect(model.calls.at(-1)?.prompt).toContain(`<untrusted_log>\n${fullBody}\n</untrusted_log>`);
+		await shellCall(fake, "pytest -q", { output: cut(safe), exit: 1, truncated: true, fullOutputPath: outside });
+		expect(model.calls.at(-1)?.prompt).toContain(`<untrusted_log>\n${cut(safe)}\n</untrusted_log>`);
 
 		// Without OpenCode's truncated flag a notice inside the log is just text.
 		await shellCall(fake, "pytest -q", { output: notice(safe), exit: 1 });

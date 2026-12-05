@@ -1,11 +1,11 @@
 # OpenCode Compatibility
 
-SoL-OpenCode is developed and tested against OpenCode **2.2.6** (`@opencode/cli` 2.2.6) and pins `@opencode/plugin` to exactly **2.2.6**. The v2 plugin API is young: the package went from its first release on 2026-09-02 to 2.2.6 in November 2026. The port moved from 2.0.18 to 2.2.3, then to 2.2.6, without a change to the hooks it uses; the differences that mattered are noted below. From 2.2.3 to 2.2.6 the plugin API only gained `ctx.experimental.artifact`, which is not used. Treat any other OpenCode version as a compatibility change and re-run both of these before using it:
+SoL-OpenCode is developed and tested against OpenCode **2.4.5** (`@opencode/cli` 2.4.5) and pins `@opencode/plugin` to exactly **2.4.5**. The v2 plugin API is young: the package went from its first release on 2026-09-02 to 2.4.5 in December 2026. The port moved from 2.0.18 to 2.2.3, to 2.2.6, and then to 2.4.5, without a change to the hooks it uses; the differences that mattered are noted below. From 2.2.3 to 2.2.6 the plugin API only gained `ctx.experimental.artifact`, which is not used. From 2.2.6 to 2.4.5 the API gained a `fork` session hook, `codemode` and `info` on the `execute.*` hook events, read-only `metadata` on request messages, and `session.form`. The reducer uses the `fork` hook and the `codemode` flag; `info`, request-message `metadata`, and `session.form` are not used. The one change that reached the plugin is the shell's truncation notice (see **Shell output** below). Treat any other OpenCode version as a compatibility change and re-run both of these before using it:
 
-- `npm run check`: type checking and 167 zero-spend tests;
+- `npm run check`: type checking and 207 zero-spend tests;
 - `scripts/live/verify.sh`: real sessions against a scripted local endpoint.
 
-Source references below point at `anomalyco/opencode` tag `v2.2.6` (`packages/…`) and at `@opencode/plugin@2.2.6` `dist/`.
+Source references below point at `anomalyco/opencode` tag `v2.2.6` (`packages/…`) and at `@opencode/plugin@2.2.6` `dist/`, unless they name a later version; line numbers were not re-read at v2.4.5.
 
 The mechanisms follow [NVlabs/SoL-Pi](https://github.com/NVlabs/SoL-Pi) at commit `2195680` (2026-10-18). SoL-Pi changes that concern only Pi's runtime are not ported: temporary archives for `--no-session` and in-memory sessions (every OpenCode session has an archive root under OpenCode's data directory), the recovery from native compaction refusals and the deferred-host continuation (OpenCode's run continues on its own after a compaction), and the Pi 1.x and codemode compatibility work (Pi's shell settings, in-place context edits, its compaction settings lookup, and nested codemode call ids). Where that work fixed a mechanism rather than Pi plumbing, the port already takes the status from OpenCode's metadata instead of from text, so nothing was left to fix.
 
@@ -24,6 +24,7 @@ SoL-OpenCode is a Promise plugin: `Plugin.define({ id: "sol-opencode", setup })`
 | `ctx.session.hook("generate")` | Action Fusion | keeps the advertised tools identical on every request kind |
 | `ctx.session.hook("compaction")` | Action Fusion, ObservationPack | identical tools, and the packed prefix, on OpenCode's summary request |
 | `ctx.session.hook("prompt")` | Online Context Compact | correction detection |
+| `ctx.session.hook("fork")`, `ctx.session.get` | Reducer | finds the parent of a fork and links its archived objects into the fork |
 | `ctx.session.context` | Action Fusion | reads the recorded tool-call input |
 | `ctx.session.compact`, `ctx.session.synthetic` | Online Context Compact | requests OpenCode's compaction at a plan boundary, then the plan reminder |
 | `ctx.experimental.generate.text` | Reducer | the reducer call |
@@ -41,7 +42,7 @@ These points are not part of the documented plugin contract. The port mirrors th
 
 - **Global directories.** OpenCode's global directories follow XDG with an `opencode` suffix, and `OPENCODE_CONFIG_DIR` overrides the config directory (`util/src/global-roots.ts`, `util/src/global.ts`). There is no plugin API for them.
 - **Tool paths.** The built-in `edit` and `write` resolve paths with `FileAccess.resolvePath` (`core/src/file-access.ts:68`): Windows drive conversion, `~` expansion, and resolution against the Location directory.
-- **Shell output.** The built-in `shell` keeps the last 2,000 lines / 50 KiB and saves the full output to `<data>/shell/<projectID>/sh_*.out`, announced by a `full output saved to …` notice (`core/src/shell.ts:245-259`). The file is deleted once more than 25 exited shells are retained.
+- **Shell output.** The built-in `shell` keeps 2,000 lines / 50 KiB of a longer output and saves all of it to `<data>/shell/<projectID>/sh_*.out`. Since 2.4.4 it keeps the start and the end, half of the limit each, puts a `[lines … cut (…); full output saved to …]` notice where the cut is, names the file in the result's `fullOutputPath`, and no longer deletes it when the command is evicted (`core/src/shell.ts`, `keepEnds` and `cutNote`; `core/src/tool/plugin/shell.ts`). Before 2.4.4 it kept the end only, appended `[showing lines …; full output saved to …]`, and deleted the file once more than 25 exited shells were retained. The reducer reads both forms.
 - **Input repair.** `opencode.tool.input.repair` runs its `execute.before` hook before any user plugin and drops keys that a closed input schema does not declare (`core/src/plugin/tool-input-repair.ts`). Since 2.2.6 it also runs a call to the unknown tool `bash` as `shell` and appends a note to its result in `execute.after`.
 - **Recorded calls.** A tool call is recorded durably with its raw input (`Tool.Called`) before execution starts (`core/src/session/runner/step.ts:108`).
 - **Message rebuilding.** After the request hooks run, OpenCode builds the request with `ai.request` (`core/src/session/model-request.ts`), which passes every message through `Message.make` (`ai/src/llm.ts`, `ai/src/schema/messages.ts`). Replacement messages may therefore be plain objects.
@@ -103,8 +104,10 @@ As in SoL-Pi, a verified receipt becomes the tool result that OpenCode records. 
 
 Differences from SoL-Pi:
 
+- **Forks.** A forked session inherits the parent's receipts, so the `fork` hook hard-links the parent's archived objects into the fork's archive (copying where linking fails). The fork can `evidence_recall` them even after the parent is deleted. The journal is not copied.
+- **Code Mode.** A call from a Code Mode script (`codemode: true` on the hook event) is not reduced, because a program reads its result.
 - **Failure detection.** A failed command is judged by the shell's exit, timeout, or signal metadata, not by an error status.
-- **Exact body.** For a truncated result, the full log is read only when the shell reported truncation. It is read only from a regular, non-symlink `sh_*.out` file directly inside OpenCode's shell directory for this project, named by the last truncation notice.
+- **Exact body.** For a truncated result, the full log is read only when the shell reported truncation. It is read only from a regular, non-symlink `sh_*.out` file directly inside OpenCode's shell directory for this project, named by the result's `fullOutputPath` (carried as `metadata.thenRun.fullOutputPath` for a fused command), or by the last truncation notice when the result names none.
 - **Prompt.** `ctx.experimental.generate.text` takes one prompt string, so the reducer instructions lead the input instead of forming a system prompt.
 - **No output cap or usage.** `ctx.experimental.generate.text` accepts neither `maxTokens` nor reports usage or a stop reason. The receipt says `reducer_total_tokens=unavailable`. Output cost is bounded only by the model's own limit.
 - **Timeout.** `ctx.experimental.generate.text` offers no cancellation, because the plugin adapter drops request options. On timeout the original result goes back to the agent, but the provider call runs to completion.
@@ -131,7 +134,7 @@ Consequences, compared with SoL-Pi:
 - **Failure.** If `compact` rejects, nothing changes and the decision is recorded with `requested: false`. A compaction OpenCode starts and then fails ends the run with `session.compaction.failed`, as a failed `/compact` would. The gate therefore never requests one without a cut point, which rules out OpenCode's only refusal (`Nothing to compact`). SoL-Pi's recoverable refusals and its retry block have no counterpart. Because a failure ends the run, no further compaction is requested for that session until OpenCode compacts it, by its threshold or a user's `/compact`.
 - **Visibility.** OpenCode shows the compaction as it shows `/compact`; the TUI companion toasts the saving as well.
 - **Corrections and reverts.** `session.revert.committed` resets the plan, like a correction. A prompt that starts with `CORRECTION:`, or a steering prompt sent while the session is running, is a correction. OpenCode delivers every prompt as `"steer"` by default, so a steer counts only while the session is busy.
-- **Forks.** A forked session starts with no state of its own.
+- **Forks.** A forked session starts with no plan or other state of its own. Only the reducer's archive is inherited (see above).
 - **State.** The plan, request horizon, context-growth, and debt state is one `ctx.storage` record per session (`occ/<sessionID>`). It never enters the model context. It is deleted when OpenCode reports `session.deleted` while the plugin is running.
 - **Parallel calls.** `update_plan` calls are serialized per session, because v2 tools have no sequential execution mode.
 

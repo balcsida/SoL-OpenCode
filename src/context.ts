@@ -55,6 +55,8 @@ interface ToolExecuteBase {
 	readonly messageID: string;
 	readonly id: string;
 	readonly input: unknown;
+	/** True when a Code Mode script called the tool, so a program reads the result. */
+	readonly codemode?: boolean;
 }
 
 /** `ctx.tool.hook("execute.after")` event (`dist/promise/tool.d.ts`). */

@@ -26,7 +26,7 @@ import { failOpen, subscribeSessionEvents } from "../hooks.ts";
 import { openCodeShellOutputDirectory, sessionRoot } from "../paths.ts";
 import { errorMessage, failureReason, recallPage, toolFailure } from "../recall.ts";
 import { formatSavingsBytes, type ReportSaving } from "../savings.ts";
-import { archiveBody, archivePath, archiveRoot, isSourceHash } from "./archive.ts";
+import { archiveBody, archivePath, archiveRoot, inheritArchive, isSourceHash } from "./archive.ts";
 import { type CompletedToolCall, reducibleToolResult } from "./candidate.ts";
 import {
 	containsLikelySecret,
@@ -262,7 +262,8 @@ export async function register(
 	};
 	await ctx.tool.hook("execute.after", failOpen("evidence-preserving-reducer execute.after", async (event) => {
 		const after = event as ToolExecuteAfter;
-		if (after.status !== "completed" || Date.now() < retryModelAt) return;
+		// A Code Mode script reads the result itself; a receipt would break it.
+		if (after.status !== "completed" || after.codemode === true || Date.now() < retryModelAt) return;
 		let root: string;
 		try {
 			root = sessionRoot(after.sessionID);
@@ -278,6 +279,22 @@ export async function register(
 			await state.journal("fallback", { toolCallId: after.id, reason: "reducer-exception", errorMessage: errorMessage(error) });
 		}
 	}));
+
+	// A fork copies the history, receipts included, so it needs the archived originals too.
+	try {
+		await ctx.session.hook("fork", failOpen("evidence-preserving-reducer fork", async (event) => {
+			const { sessionID } = event as { sessionID: string };
+			const parentID = (await ctx.session.get({ sessionID }))?.parentID;
+			if (!parentID) return;
+			await inheritArchive(
+				archiveRoot(loadReducerConfig(sessionRoot(parentID))),
+				archiveRoot(loadReducerConfig(sessionRoot(sessionID))),
+			);
+		}));
+	} catch (error) {
+		// An older host without the fork hook still gets the rest of the mechanism.
+		console.error(`[evidence-preserving-reducer] fork hook unavailable: ${errorMessage(error)}`);
+	}
 
 	// A deleted session takes its archived logs and its journal with it.
 	return subscribeSessionEvents(ctx, "evidence-preserving-reducer", ["session.deleted"], async (type, sessionID) => {

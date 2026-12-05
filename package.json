@@ -40,7 +40,7 @@
 		"context-management"
 	],
 	"dependencies": {
-		"@opencode/plugin": "2.2.6"
+		"@opencode/plugin": "2.4.5"
 	},
 	"devDependencies": {
 		"@types/node": "24.12.4",
