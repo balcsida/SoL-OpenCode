@@ -204,6 +204,7 @@ export async function register(
 						...(call.thenRun.ok ? { command: call.thenRun.value.command } : {}),
 						...(outcome.exit === undefined ? {} : { exit: outcome.exit }),
 						...(outcome.truncated ? { truncated: true } : {}),
+						...(outcome.fullOutputPath ? { fullOutputPath: outcome.fullOutputPath } : {}),
 					},
 				},
 			};

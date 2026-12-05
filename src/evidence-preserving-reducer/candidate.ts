@@ -15,8 +15,12 @@ const THEN_RUN_FAILED = "[then_run:failed]";
 
 /** OpenCode's `shell` output file name (core/src/shell.ts: `sh_<12 hex>…​.out`). */
 const SHELL_OUTPUT_FILE = /^sh_[0-9a-f]{12}.*\.out$/u;
-/** OpenCode's notice when a shell result is truncated (core/src/shell.ts:247). */
-const FULL_OUTPUT_NOTICE = /\[showing lines \d+-\d+ of \d+; full output saved to ([^\]\r\n]+)\]/gu;
+/**
+ * OpenCode's notice when a shell result is truncated: appended as `[showing lines …; full output saved to …]`
+ * before 2.4.4, and since then put where the cut is, as `[lines … cut (…); full output saved to …]`
+ * (core/src/shell.ts, `cutNote`).
+ */
+const FULL_OUTPUT_NOTICE = /\[[^\]\r\n]*full output saved to ([^\]\r\n]+)\]/gu;
 
 type TextBlock = { readonly type: "text"; readonly text: string };
 type Content = readonly (TextBlock | { readonly type: "file"; readonly uri: string; readonly mime: string })[];
@@ -72,10 +76,11 @@ async function exactBodyFromInline(
 	truncated: boolean,
 	shellOutputDirectory: string,
 	maxBytes: number,
+	fullOutputPath: unknown,
 ): Promise<string | undefined> {
 	if (!truncated) return inline;
-	// OpenCode appends the notice after the output, so the last one is its own.
-	const candidate = [...inline.matchAll(FULL_OUTPUT_NOTICE)].at(-1)?.[1]?.trim();
+	// Since 2.4.4 the shell names the file in its result (`fullOutputPath`); a notice inside the output could be the log's own text.
+	const candidate = typeof fullOutputPath === "string" ? fullOutputPath : [...inline.matchAll(FULL_OUTPUT_NOTICE)].at(-1)?.[1]?.trim();
 	if (!candidate || !(await safeShellOutputPath(candidate, shellOutputDirectory))) return inline;
 	try {
 		const handle = await open(candidate, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -114,7 +119,7 @@ export async function reducibleToolResult(
 		if (!block || block.type !== "text") return undefined;
 		return {
 			command,
-			readBody: () => exactBodyFromInline(block.text, recordValue(metadata, "truncated") === true, shellOutputDirectory, maxBytes),
+			readBody: () => exactBodyFromInline(block.text, recordValue(metadata, "truncated") === true, shellOutputDirectory, maxBytes, recordValue(call.result.output, "fullOutputPath")),
 			isError: failedShell(metadata),
 			projectReceipt: (receipt) =>
 				blocks.map((item, itemIndex) => (itemIndex === index ? { type: "text" as const, text: receipt } : item)),
@@ -135,7 +140,7 @@ export async function reducibleToolResult(
 		const inline = suffix.slice(1);
 		return {
 			command,
-			readBody: () => exactBodyFromInline(inline, recordValue(thenRun, "truncated") === true, shellOutputDirectory, maxBytes),
+			readBody: () => exactBodyFromInline(inline, recordValue(thenRun, "truncated") === true, shellOutputDirectory, maxBytes, recordValue(thenRun, "fullOutputPath")),
 			isError: status === "failed",
 			projectReceipt: (receipt) =>
 				blocks.map((item, itemIndex) =>

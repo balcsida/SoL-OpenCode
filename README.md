@@ -23,7 +23,7 @@ Online Context Compact asks OpenCode for its own compaction at a selected plan b
 
 ## Requirements
 
-- OpenCode **2.2.6** (`npm install -g @opencode/cli@2.2.6`)
+- OpenCode **2.4.5** (`npm install -g @opencode/cli@2.4.5`)
 - Node.js 22.19 or newer and npm, to install this package's dependencies
 
 ## Install
@@ -124,7 +124,7 @@ scripts/live/verify.sh af-op      # real OpenCode session, Action Fusion + Obser
 scripts/live/verify.sh all        # real OpenCode session, all four mechanisms
 ```
 
-The live checks pack the plugin, load the tarball in a real OpenCode session, and fail unless every enabled mechanism did its job. They need `opencode` 2.2.6 on `PATH`; `PATH="$(scripts/live/opencode-cli.sh):$PATH"` fetches it from npm when it is not installed. They use a scripted local endpoint, so they need no credentials and cost nothing. CI runs all of the above on every pull request.
+The live checks pack the plugin, load the tarball in a real OpenCode session, and fail unless every enabled mechanism did its job. They need `opencode` 2.4.5 on `PATH`; `PATH="$(scripts/live/opencode-cli.sh):$PATH"` fetches it from npm when it is not installed. They use a scripted local endpoint, so they need no credentials and cost nothing. CI runs all of the above on every pull request.
 
 To release, set `version` in `package.json` on `main` and publish a GitHub release tagged `v<version>`. The stage workflow runs the same checks on the packed tarball and stages that file on npm, where it is not public until a maintainer approves it with 2FA (`npm stage list @balcsida/sol-opencode`, then `npm stage approve <stage-id>`); see [docs/verification.md](docs/verification.md#what-gates-a-release). Run by hand before that, the workflow rehearses the release without uploading anything. `./upstream/` is an optional, git-ignored clone of SoL-Pi kept for reference.
 

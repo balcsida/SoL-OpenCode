@@ -76,6 +76,8 @@ export interface ShellRun {
 	readonly exit?: number;
 	readonly timeout?: boolean;
 	readonly truncated?: boolean;
+	/** Since 2.4.4, the file a truncated result names (core/src/tool/plugin/shell.ts). */
+	readonly fullOutputPath?: string;
 }
 
 export type ShellHandler = (
@@ -96,6 +98,7 @@ export function shellResult(run: ShellRun) {
 			truncated: run.truncated ?? false,
 			status: "completed",
 			...(run.exit === undefined ? {} : { exit: run.exit }),
+			...(run.fullOutputPath === undefined ? {} : { fullOutputPath: run.fullOutputPath }),
 		},
 		content: [
 			...(run.output ? [{ type: "text" as const, text: run.output }] : []),
